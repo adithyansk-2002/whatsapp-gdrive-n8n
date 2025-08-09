@@ -1,0 +1,274 @@
+{
+  "name": "WhatsApp-GDrive-Assistant",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "whatsapp-gdrive",
+        "options": {}
+      },
+      "id": "Webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [100, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "const body = $json.body || $json.Body || $json.message || $json.Message || '';\nconst match = body.match(/^(LIST|DELETE|MOVE|SUMMARY|HELP)\\s+(.+)?/i);\nlet command = '', args = '';\nif (match) {\n  command = match[1].toUpperCase();\n  args = match[2] ? match[2].trim() : '';\n}\nreturn [{ command, args, raw: body }];"
+      },
+      "id": "ParseCommand",
+      "name": "Parse Command",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [300, 300]
+    },
+    {
+      "parameters": {
+        "branches": [
+          { "value": "LIST" },
+          { "value": "DELETE" },
+          { "value": "MOVE" },
+          { "value": "SUMMARY" },
+          { "value": "HELP" }
+        ],
+        "property": "command"
+      },
+      "id": "SwitchCommand",
+      "name": "Switch Command",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 1,
+      "position": [500, 300]
+    },
+    
+    {
+      "parameters": {
+        "operation": "list",
+        "drive": "myDrive",
+        "filters": {
+          "query": "'{{$json.args}}' in parents"
+        }
+      },
+      "id": "ListFiles",
+      "name": "List Files",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 1,
+      "position": [700, 100]
+    },
+    {
+      "parameters": {
+        "functionCode": "const files = items[0].json.files || [];\nif (!files.length) return [{ text: 'No files found.' }];\nconst lines = files.map(f => `• ${f.name}`);\nreturn [{ text: 'Files in ' + $json.args + ':\n' + lines.join('\n') }];"
+      },
+      "id": "FormatList",
+      "name": "Format List",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [900, 100]
+    },
+    
+    {
+      "parameters": {
+        "functionCode": "if ($json.raw.includes('CONFIRM DELETE')) {\n  return [items[0]];\n}\nreturn [{ text: 'Are you sure? Reply with CONFIRM DELETE to proceed.' }];"
+      },
+      "id": "DeleteConfirm",
+      "name": "Delete Confirm",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [700, 200]
+    },
+    {
+      "parameters": {
+        "operation": "delete",
+        "fileId": "={{$json.args.split('/').pop()}}"
+      },
+      "id": "DeleteFile",
+      "name": "Delete File",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 1,
+      "position": [900, 200]
+    },
+    
+    {
+      "parameters": {
+        "functionCode": "const [filePath, destFolder] = $json.args.split(/\\s+/);\nreturn [{ filePath, destFolder }];"
+      },
+      "id": "ParseMoveArgs",
+      "name": "Parse Move Args",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "operation": "move",
+        "fileId": "={{$json.filePath.split('/').pop()}}",
+        "parentId": "={{$json.destFolder}}"
+      },
+      "id": "MoveFile",
+      "name": "Move File",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 1,
+      "position": [900, 300]
+    },
+    
+    {
+      "parameters": {
+        "operation": "list",
+        "drive": "myDrive",
+        "filters": {
+          "query": "'{{$json.args}}' in parents"
+        }
+      },
+      "id": "ListForSummary",
+      "name": "List For Summary",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 1,
+      "position": [700, 400]
+    },
+    {
+      "parameters": {
+        "functionCode": "return items[0].json.files.map(f => ({ fileId: f.id, name: f.name }));"
+      },
+      "id": "PrepareSummary",
+      "name": "Prepare Summary",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [900, 400]
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": "={{$json.fileId}}"
+      },
+      "id": "DownloadFile",
+      "name": "Download File",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 1,
+      "position": [1100, 400]
+    },
+    {
+      "parameters": {
+        "requestMethod": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "jsonParameters": true,
+        "options": {},
+        "bodyParametersJson": "{\n  \"model\": \"gpt-4o\",\n  \"messages\": [\n    {\n      \"role\": \"system\",\n      \"content\": \"Summarize the following document in 3-5 bullet points.\"\n    },\n    {\n      \"role\": \"user\",\n      \"content\": \"{{ $binary.data.data.toString('utf8') }}\"\n    }\n  ]\n}",
+        "headerParametersJson": "{\n  \"Authorization\": \"Bearer {{$env.OPENAI_API_KEY}}\"\n}"
+      },
+      "id": "SummarizeFile",
+      "name": "Summarize File",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [1300, 400]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Format summary\nreturn [{ text: `Summary for ${$json.name}:\n${$json.choices[0].message.content}` }];"
+      },
+      "id": "FormatSummary",
+      "name": "Format Summary",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [1500, 400]
+    },
+    
+    {
+      "parameters": {
+        "functionCode": "return [{ text: 'WhatsApp-GDrive Assistant Commands:\n/LIST /folder\n/DELETE /folder/file\n/MOVE /folder/file /dest\n/SUMMARY /folder\n/HELP' }];"
+      },
+      "id": "HelpReply",
+      "name": "Help Reply",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [700, 500]
+    },
+    
+    {
+      "parameters": {
+        "operation": "append",
+        "sheetId": "your_sheet_id",
+        "range": "A1",
+        "valueInputOption": "USER_ENTERED",
+        "options": {},
+        "values": "={{ [new Date().toISOString(), $json.command, $json.args, $json.raw] }}"
+      },
+      "id": "LogAction",
+      "name": "Log Action",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 1,
+      "position": [1700, 300]
+    },
+    
+    {
+      "parameters": {
+        "requestMethod": "POST",
+        "url": "https://api.twilio.com/2010-04-01/Accounts/{{$env.TWILIO_ACCOUNT_SID}}/Messages.json",
+        "jsonParameters": true,
+        "options": {},
+        "bodyParametersJson": "{\n  \"To\": \"{{ $json.From }}\",\n  \"From\": \"{{$env.TWILIO_WHATSAPP_NUMBER}}\",\n  \"Body\": \"{{ $json.text }}\"\n}",
+        "headerParametersJson": "{\n  \"Authorization\": \"Basic {{ Buffer.from($env.TWILIO_ACCOUNT_SID + ':' + $env.TWILIO_AUTH_TOKEN).toString('base64') }}\"\n}"
+      },
+      "id": "SendWhatsApp",
+      "name": "Send WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [1900, 300]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [[{"node": "Parse Command", "type": "main", "index": 0}]]
+    },
+    "Parse Command": {
+      "main": [[{"node": "Switch Command", "type": "main", "index": 0}]]
+    },
+    "Switch Command": {
+      "main": [
+        [{"node": "List Files", "type": "main", "index": 0}],
+        [{"node": "Delete Confirm", "type": "main", "index": 0}],
+        [{"node": "Parse Move Args", "type": "main", "index": 0}],
+        [{"node": "List For Summary", "type": "main", "index": 0}],
+        [{"node": "Help Reply", "type": "main", "index": 0}]
+      ]
+    },
+    "List Files": {
+      "main": [[{"node": "Format List", "type": "main", "index": 0}]]
+    },
+    "Format List": {
+      "main": [[{"node": "Log Action", "type": "main", "index": 0}]]
+    },
+    "Delete Confirm": {
+      "main": [[{"node": "Delete File", "type": "main", "index": 0}]]
+    },
+    "Delete File": {
+      "main": [[{"node": "Log Action", "type": "main", "index": 0}]]
+    },
+    "Parse Move Args": {
+      "main": [[{"node": "Move File", "type": "main", "index": 0}]]
+    },
+    "Move File": {
+      "main": [[{"node": "Log Action", "type": "main", "index": 0}]]
+    },
+    "List For Summary": {
+      "main": [[{"node": "Prepare Summary", "type": "main", "index": 0}]]
+    },
+    "Prepare Summary": {
+      "main": [[{"node": "Download File", "type": "main", "index": 0}]]
+    },
+    "Download File": {
+      "main": [[{"node": "Summarize File", "type": "main", "index": 0}]]
+    },
+    "Summarize File": {
+      "main": [[{"node": "Format Summary", "type": "main", "index": 0}]]
+    },
+    "Format Summary": {
+      "main": [[{"node": "Log Action", "type": "main", "index": 0}]]
+    },
+    "Help Reply": {
+      "main": [[{"node": "Log Action", "type": "main", "index": 0}]]
+    },
+    "Log Action": {
+      "main": [[{"node": "Send WhatsApp", "type": "main", "index": 0}]]
+    }
+  }
+}
